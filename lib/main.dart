@@ -1,121 +1,233 @@
+import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter_overlay_window/flutter_overlay_window.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
+// ==========================================
+// 1. THE CONTROLLER (WITH TEST MODE SWITCH)
+// ==========================================
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
+      debugShowCheckedModeBanner: false,
+      title: 'Motion Anchor',
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+        useMaterial3: true,
+        colorSchemeSeed: Colors.deepPurple,
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      home: const DashboardScreen(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class DashboardScreen extends StatefulWidget {
+  const DashboardScreen({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _DashboardScreenState extends State<DashboardScreen> {
+  bool _isOverlayActive = false;
+  bool _isTestMode = false; // Our new simulator switch
 
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
+  Future<void> _toggleOverlay() async {
+    // First, check if the overlay is already running and close it
+    if (await FlutterOverlayWindow.isActive()) {
+      await FlutterOverlayWindow.closeOverlay();
+      setState(() => _isOverlayActive = false);
+      return;
+    }
+
+    // Now, request permission if needed
+    if (!await FlutterOverlayWindow.isPermissionGranted()) {
+      await FlutterOverlayWindow.requestPermission();
+      return;
+    }
+
+    // Start the overlay and pass the test mode value to it
+    await FlutterOverlayWindow.showOverlay(
+      height: WindowSize.fullCover,
+      width: WindowSize.fullCover,
+      flag: OverlayFlag.clickThrough,
+      // We are sending a message to the overlay with our test mode setting!
+      data: {"isTestMode": _isTestMode},
+    );
+    setState(() => _isOverlayActive = true);
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
     return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
+      appBar: AppBar(title: const Text("Motion Anchor Control")),
       body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
         child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+            // Test Mode Switch
+            SwitchListTile(
+              title: const Text("Room Test Mode (Tilt)"),
+              subtitle: const Text("Uses Gyroscope instead of Accelerometer"),
+              value: _isTestMode,
+              onChanged: (value) {
+                setState(() => _isTestMode = value);
+              },
+            ),
+            const SizedBox(height: 30),
+            ElevatedButton(
+              onPressed: _toggleOverlay,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _isOverlayActive ? Colors.red : Colors.green,
+                padding: const EdgeInsets.all(20),
+              ),
+              child: Text(
+                _isOverlayActive ? "STOP ANCHOR" : "START ANCHOR",
+                style: const TextStyle(color: Colors.white, fontSize: 20),
+              ),
             ),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+    );
+  }
+}
+
+// ==========================================
+// 2. THE "APPLE-LIKE" MOTION ENGINE
+// ==========================================
+@pragma("vm:entry-point")
+void overlayMain() {
+  runApp(const MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: MotionOverlayWidget(),
+  ));
+}
+
+class MotionOverlayWidget extends StatefulWidget {
+  const MotionOverlayWidget({super.key});
+
+  @override
+  State<MotionOverlayWidget> createState() => _MotionOverlayWidgetState();
+}
+
+class _MotionOverlayWidgetState extends State<MotionOverlayWidget> with SingleTickerProviderStateMixin {
+  // STATE
+  bool _isTestMode = false;
+  late AnimationController _controller;
+  late SpringSimulation _xSimulation;
+  late SpringSimulation _ySimulation;
+  StreamSubscription? _sensorSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _setupPhysics();
+    _listenForMessages();
+    // The sensor will be started after we receive the test mode message
+  }
+
+  void _setupPhysics() {
+    // A spring that feels "heavy" and settles quickly
+    final spring = SpringDescription(mass: 1, stiffness: 100, damping: 20);
+    _xSimulation = SpringSimulation(spring, 0, 0, 0);
+    _ySimulation = SpringSimulation(spring, 0, 0, 0);
+
+    // This controller drives the animation at 60fps
+    _controller = AnimationController(vsync: this, duration: const Duration(seconds: 1))
+      ..addListener(() => setState(() {})); // Redraw on every frame
+    _controller.repeat();
+  }
+
+  void _listenForMessages() {
+    // The main app sends a message with the test mode setting
+    FlutterOverlayWindow.overlayListener.listen((data) {
+      final bool testMode = data['isTestMode'] ?? false;
+      setState(() => _isTestMode = testMode);
+      _startSensors(); // Now we can start the correct sensor
+    });
+  }
+
+  void _startSensors() {
+    _sensorSubscription?.cancel(); // Cancel any old sensor streams
+
+    if (_isTestMode) {
+      // --- TEST MODE: Use Gyroscope for tilting simulation ---
+      _sensorSubscription = gyroscopeEventStream().listen((event) {
+        // Map tilt to movement (adjust multiplier for more/less sensitivity)
+        _xSimulation.target = event.y * 50;
+        _ySimulation.target = event.x * -50;
+      });
+    } else {
+      // --- REAL MODE: Use Accelerometer for car movement ---
+      _sensorSubscription = userAccelerometerEventStream().listen((event) {
+        // Inverted for inertia effect
+        _xSimulation.target = event.x * -30;
+        _ySimulation.target = event.y * 30;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _sensorSubscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    const int columns = 5;
+    const int rows = 9;
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          for (int c = 0; c < columns; c++)
+            for (int r = 0; r < rows; r++)
+              _buildBlurredDot(
+                size.width / (columns - 1) * c,
+                size.height / (rows - 1) * r,
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBlurredDot(double baseX, double baseY) {
+    // The current position is read from our spring simulation
+    final double currentX = _xSimulation.x(_controller.value);
+    final double currentY = _ySimulation.y(_controller.value);
+
+    return Positioned(
+      left: baseX + currentX,
+      top: baseY + currentY,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: BackdropFilter(
+          // This creates the "frosted glass" effect
+          filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
+          child: Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.2),
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
       ),
     );
   }
