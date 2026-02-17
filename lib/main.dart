@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
+import 'package:flutter/physics.dart'; // <--- CORRECTED IMPORT
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
@@ -53,10 +53,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return;
     }
 
+    // FIX: Removed positionGravity.fill. Use center with fullCover.
     await FlutterOverlayWindow.showOverlay(
       height: WindowSize.fullCover,
       width: WindowSize.fullCover,
       flag: OverlayFlag.clickThrough,
+      alignment: OverlayAlignment.center, // <--- Use center or topLeft
+      visibility: NotificationVisibility.visibilityPublic,
     );
 
     await FlutterOverlayWindow.shareData({"isTestMode": _isTestMode});
@@ -103,7 +106,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 void overlayMain() {
   runApp(const MaterialApp(
     debugShowCheckedModeBanner: false,
-    home: MotionOverlayWidget(),
+    home: SizedBox.expand(
+      child: MotionOverlayWidget(),
+    ),
   ));
 }
 
@@ -139,19 +144,16 @@ class _MotionOverlayWidgetState extends State<MotionOverlayWidget> with TickerPr
   void _startSensors() {
     _sensorSubscription?.cancel();
 
-    final stream = _isTestMode ? gyroscopeEvents : userAccelerometerEvents;
+    final stream = _isTestMode ? gyroscopeEventStream() : userAccelerometerEventStream();
 
     _sensorSubscription = stream.listen((event) {
-      // THE FIX IS HERE: We cast the event to its specific type.
       double targetX, targetY;
 
       if (_isTestMode) {
-        // We now know the event is a GyroscopeEvent
         final gyroEvent = event as GyroscopeEvent;
         targetX = gyroEvent.y * 50;
         targetY = gyroEvent.x * -50;
       } else {
-        // We now know the event is a UserAccelerometerEvent
         final accelEvent = event as UserAccelerometerEvent;
         targetX = accelEvent.x * -30;
         targetY = accelEvent.y * 30;
@@ -174,40 +176,65 @@ class _MotionOverlayWidgetState extends State<MotionOverlayWidget> with TickerPr
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
-    const int columns = 5;
-    const int rows = 9;
+
+    const int columns = 7;
+    const int rows = 12;
+
+    final double horizontalSpacing = size.width / (columns + 1);
+    final double verticalSpacing = size.height / (rows + 1);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: Stack(
-        children: [
-          for (int c = 0; c < columns; c++)
-            for (int r = 0; r < rows; r++)
-              _buildBlurredDot(
-                size.width / (columns - 1) * c,
-                size.height / (rows - 1) * r,
+      body: Container(
+        // DEBUG: Keeping the debug color for now. Change to Colors.transparent later.
+        color: Colors.pink.withAlpha(50), // Changed to Pink for better distinction
+        width: double.infinity,
+        height: double.infinity,
+        child: Stack(
+          children: [
+            Center(
+              child: Container(
+                width: 150,
+                height: 150,
+                color: Colors.deepOrange.withAlpha(150), // Debugging color
+                child: const Center(
+                  child: Text(
+                    "DEBUG OVERLAY",
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white, fontSize: 16),
+                  ),
+                ),
               ),
-        ],
+            ),
+
+            for (int c = 0; c < columns; c++)
+              for (int r = 0; r < rows; r++)
+                _buildDebugDot(
+                  horizontalSpacing * (c + 1),
+                  verticalSpacing * (r + 1),
+                ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildBlurredDot(double baseX, double baseY) {
+  Widget _buildDebugDot(double baseX, double baseY) {
     final double currentX = _xController.value;
     final double currentY = _yController.value;
 
     return Positioned(
-      left: baseX + currentX,
-      top: baseY + currentY,
+      left: baseX + currentX - (15 / 2),
+      top: baseY + currentY - (15 / 2),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
           child: Container(
-            width: 10,
-            height: 10,
+            width: 15,
+            height: 15,
             decoration: BoxDecoration(
-              color: Colors.white.withAlpha(51),
+              color: Colors.greenAccent.withAlpha(200), // Debug dot color
               shape: BoxShape.circle,
             ),
           ),
