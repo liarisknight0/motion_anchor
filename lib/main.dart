@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
@@ -40,30 +39,27 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _isOverlayActive = false;
-  bool _isTestMode = false; // Our new simulator switch
+  bool _isTestMode = true; // Default to test mode ON for easy debugging
 
   Future<void> _toggleOverlay() async {
-    // First, check if the overlay is already running and close it
     if (await FlutterOverlayWindow.isActive()) {
       await FlutterOverlayWindow.closeOverlay();
       setState(() => _isOverlayActive = false);
       return;
     }
 
-    // Now, request permission if needed
     if (!await FlutterOverlayWindow.isPermissionGranted()) {
       await FlutterOverlayWindow.requestPermission();
       return;
     }
 
-    // Start the overlay and pass the test mode value to it
     await FlutterOverlayWindow.showOverlay(
       height: WindowSize.fullCover,
       width: WindowSize.fullCover,
       flag: OverlayFlag.clickThrough,
-      // We are sending a message to the overlay with our test mode setting!
-      data: {"isTestMode": _isTestMode},
     );
+
+    await FlutterOverlayWindow.shareData({"isTestMode": _isTestMode});
     setState(() => _isOverlayActive = true);
   }
 
@@ -75,14 +71,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            // Test Mode Switch
             SwitchListTile(
-              title: const Text("Room Test Mode (Tilt)"),
+              title: const Text("Room Test Mode (Tilt Phone)"),
               subtitle: const Text("Uses Gyroscope instead of Accelerometer"),
               value: _isTestMode,
-              onChanged: (value) {
-                setState(() => _isTestMode = value);
-              },
+              onChanged: (value) => setState(() => _isTestMode = value),
             ),
             const SizedBox(height: 30),
             ElevatedButton(
@@ -121,66 +114,59 @@ class MotionOverlayWidget extends StatefulWidget {
   State<MotionOverlayWidget> createState() => _MotionOverlayWidgetState();
 }
 
-class _MotionOverlayWidgetState extends State<MotionOverlayWidget> with SingleTickerProviderStateMixin {
-  // STATE
+class _MotionOverlayWidgetState extends State<MotionOverlayWidget> with TickerProviderStateMixin {
   bool _isTestMode = false;
-  late AnimationController _controller;
-  late SpringSimulation _xSimulation;
-  late SpringSimulation _ySimulation;
+  late AnimationController _xController;
+  late AnimationController _yController;
   StreamSubscription? _sensorSubscription;
 
   @override
   void initState() {
     super.initState();
-    _setupPhysics();
+    _xController = AnimationController(vsync: this)..addListener(() => setState(() {}));
+    _yController = AnimationController(vsync: this)..addListener(() => setState(() {}));
     _listenForMessages();
-    // The sensor will be started after we receive the test mode message
-  }
-
-  void _setupPhysics() {
-    // A spring that feels "heavy" and settles quickly
-    final spring = SpringDescription(mass: 1, stiffness: 100, damping: 20);
-    _xSimulation = SpringSimulation(spring, 0, 0, 0);
-    _ySimulation = SpringSimulation(spring, 0, 0, 0);
-
-    // This controller drives the animation at 60fps
-    _controller = AnimationController(vsync: this, duration: const Duration(seconds: 1))
-      ..addListener(() => setState(() {})); // Redraw on every frame
-    _controller.repeat();
   }
 
   void _listenForMessages() {
-    // The main app sends a message with the test mode setting
     FlutterOverlayWindow.overlayListener.listen((data) {
       final bool testMode = data['isTestMode'] ?? false;
       setState(() => _isTestMode = testMode);
-      _startSensors(); // Now we can start the correct sensor
+      _startSensors();
     });
   }
 
   void _startSensors() {
-    _sensorSubscription?.cancel(); // Cancel any old sensor streams
+    _sensorSubscription?.cancel();
 
-    if (_isTestMode) {
-      // --- TEST MODE: Use Gyroscope for tilting simulation ---
-      _sensorSubscription = gyroscopeEventStream().listen((event) {
-        // Map tilt to movement (adjust multiplier for more/less sensitivity)
-        _xSimulation.target = event.y * 50;
-        _ySimulation.target = event.x * -50;
-      });
-    } else {
-      // --- REAL MODE: Use Accelerometer for car movement ---
-      _sensorSubscription = userAccelerometerEventStream().listen((event) {
-        // Inverted for inertia effect
-        _xSimulation.target = event.x * -30;
-        _ySimulation.target = event.y * 30;
-      });
-    }
+    final stream = _isTestMode ? gyroscopeEvents : userAccelerometerEvents;
+
+    _sensorSubscription = stream.listen((event) {
+      // THE FIX IS HERE: We cast the event to its specific type.
+      double targetX, targetY;
+
+      if (_isTestMode) {
+        // We now know the event is a GyroscopeEvent
+        final gyroEvent = event as GyroscopeEvent;
+        targetX = gyroEvent.y * 50;
+        targetY = gyroEvent.x * -50;
+      } else {
+        // We now know the event is a UserAccelerometerEvent
+        final accelEvent = event as UserAccelerometerEvent;
+        targetX = accelEvent.x * -30;
+        targetY = accelEvent.y * 30;
+      }
+
+      final spring = SpringDescription(mass: 1, stiffness: 100, damping: 20);
+      _xController.animateWith(SpringSimulation(spring, _xController.value, targetX, 0));
+      _yController.animateWith(SpringSimulation(spring, _yController.value, targetY, 0));
+    });
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _xController.dispose();
+    _yController.dispose();
     _sensorSubscription?.cancel();
     super.dispose();
   }
@@ -207,9 +193,8 @@ class _MotionOverlayWidgetState extends State<MotionOverlayWidget> with SingleTi
   }
 
   Widget _buildBlurredDot(double baseX, double baseY) {
-    // The current position is read from our spring simulation
-    final double currentX = _xSimulation.x(_controller.value);
-    final double currentY = _ySimulation.y(_controller.value);
+    final double currentX = _xController.value;
+    final double currentY = _yController.value;
 
     return Positioned(
       left: baseX + currentX,
@@ -217,13 +202,12 @@ class _MotionOverlayWidgetState extends State<MotionOverlayWidget> with SingleTi
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
         child: BackdropFilter(
-          // This creates the "frosted glass" effect
           filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
           child: Container(
             width: 10,
             height: 10,
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.2),
+              color: Colors.white.withAlpha(51),
               shape: BoxShape.circle,
             ),
           ),
